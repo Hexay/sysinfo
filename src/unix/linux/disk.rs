@@ -363,6 +363,16 @@ fn find_type_for_device_name(device_name: &OsStr) -> DiskKind {
     }
 }
 
+fn unescape_mount_field(field: &str) -> String {
+    // The backslash has to be last, otherwise it could start another escape.
+    field
+        .replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\043", "#")
+        .replace("\\134", "\\")
+}
+
 fn get_all_list(container: &mut Vec<Disk>, content: &str, refresh_kind: DiskRefreshKind) {
     // The goal of this array is to list all removable devices (the ones whose name starts with
     // "usb-").
@@ -393,14 +403,8 @@ fn get_all_list(container: &mut Vec<Disk>, content: &str, refresh_kind: DiskRefr
             // http://man7.org/linux/man-pages/man5/fstab.5.html
             // fs_spec<tab>fs_file<tab>fs_vfstype<tab>other fields
             let mut fields = line.split_whitespace();
-            let fs_spec = fields.next().unwrap_or("");
-            let fs_file = fields
-                .next()
-                .unwrap_or("")
-                .replace("\\134", "\\")
-                .replace("\\040", " ")
-                .replace("\\011", "\t")
-                .replace("\\012", "\n");
+            let fs_spec = unescape_mount_field(fields.next().unwrap_or(""));
+            let fs_file = unescape_mount_field(fields.next().unwrap_or(""));
             let fs_vfstype = fields.next().unwrap_or("");
             (fs_spec, fs_file, fs_vfstype)
         })
@@ -437,7 +441,7 @@ fn get_all_list(container: &mut Vec<Disk>, content: &str, refresh_kind: DiskRefr
         let mount_point = Path::new(&fs_file);
         if let Some(disk) = container.iter_mut().find(|d| {
             d.inner.mount_point == mount_point
-                && d.inner.device_name == fs_spec
+                && d.inner.device_name == fs_spec.as_str()
                 && d.inner.file_system == fs_vfstype
         }) {
             disk.inner
@@ -548,8 +552,18 @@ fn disk_stats_inner(content: &str) -> HashMap<String, DiskStat> {
 
 #[cfg(test)]
 mod test {
-    use super::{DiskStat, disk_stats_inner};
+    use super::{DiskStat, disk_stats_inner, unescape_mount_field};
     use std::collections::HashMap;
+
+    #[test]
+    fn test_unescape_mount_field() {
+        assert_eq!(unescape_mount_field("/mnt/plain"), "/mnt/plain");
+        assert_eq!(
+            unescape_mount_field(r"//server/My\040Share\043\011\012"),
+            "//server/My Share#\t\n"
+        );
+        assert_eq!(unescape_mount_field(r"/mnt/x\134040y"), r"/mnt/x\040y");
+    }
 
     #[test]
     fn test_disk_stat_parsing() {
